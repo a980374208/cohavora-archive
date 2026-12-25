@@ -1,0 +1,63 @@
+name: Mirror Cohavora Dependency Releases
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Mirror 3 latest dependency releases and verify counts and SHA-256
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mirror_release() {
+            local src_repo="$1"
+            local tag="$2"
+            local title="$3"
+            local expected_count="$4"
+            local work_dir="${RUNNER_TEMP}/mirror-${tag}"
+
+            echo "=== Mirroring ${src_repo}@${tag} (expect ${expected_count} assets) ==="
+            rm -rf "$work_dir"
+            mkdir -p "$work_dir"
+            gh release download "$tag" --repo "$src_repo" --dir "$work_dir"
+
+            shopt -s nullglob
+            files=("$work_dir"/*)
+            if [ "${#files[@]}" -ne "$expected_count" ]; then
+              echo "::error::Asset count mismatch for ${src_repo}@${tag}: expected ${expected_count}, got ${#files[@]}" >&2
+              ls -la "$work_dir"
+              exit 1
+            fi
+
+            (
+              cd "$work_dir"
+              ls -lh
+              sha256sum *
+            )
+
+            notes="Mirrored from \`${src_repo}@${tag}\` for unified public open-source dependency hosting."
+            if gh release view "$tag" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+              gh release upload "$tag" "${files[@]}" --repo "${{ github.repository }}" --clobber
+            else
+              gh release create "$tag" "${files[@]}" \
+                --repo "${{ github.repository }}" \
+                --target main \
+                --title "$title" \
+                --notes "$notes"
+            fi
+            rm -rf "$work_dir"
+          }
+
+          mirror_release "a980374208/Cohavora" "dependencies-qt-6.11.0-20261220" "Qt/Libraries 6.11.0 (2026-12-20)" 5
+          mirror_release "a980374208/webrtc_hardEncoder" "webrtc-m144-cohavora-bssl-dual-v5" "WebRTC M144 / BoringSSL dual-config v5" 13
+          mirror_release "a980374208/webrtc_hardEncoder" "h265-runtime-ffmpeg-7.1.1-lgpl-win64-v1" "H.265 Runtime FFmpeg 7.1.1 LGPL v1" 9
+
+          echo "=== All 3 releases mirrored successfully ==="
